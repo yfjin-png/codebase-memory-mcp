@@ -148,6 +148,9 @@ typedef struct {
     const char *to_name;
     const char *type;
     double confidence;
+    int64_t source_id; /* edge endpoints — let callers match an edge to a hop node */
+    int64_t target_id;
+    const char *properties_json; /* raw edge properties (carries CALLS arg expressions) */
 } cbm_edge_info_t;
 
 typedef struct {
@@ -198,14 +201,23 @@ cbm_store_t *cbm_store_open_memory(void);
 /* Open a file-backed database at the given path. Creates if needed. */
 cbm_store_t *cbm_store_open_path(const char *db_path);
 
-/* Open an existing file-backed database for querying only (no SQLITE_OPEN_CREATE).
- * Returns NULL if the file does not exist — never creates a new .db file. */
+/* Open an existing file-backed database for querying only. Opened READ-ONLY
+ * (no SQLITE_OPEN_CREATE, no write pragmas) so queries never mutate the DB and
+ * work on a read-only file / filesystem. Returns NULL if the file does not
+ * exist — never creates a new .db file. */
 cbm_store_t *cbm_store_open_path_query(const char *db_path);
+
+/* On-disk path of a file-backed store, or NULL for an in-memory (:memory:)
+ * store. The returned pointer is owned by the store. */
+const char *cbm_store_db_path(const cbm_store_t *s);
 
 /* Check database integrity. Returns true if the DB passes basic sanity checks
  * (projects table has correct types, no corruption indicators).
  * Returns false if corruption is detected — caller should delete and re-index. */
 bool cbm_store_check_integrity(cbm_store_t *s);
+/* Shallow check + PRAGMA quick_check — catches page-level corruption.
+ * O(db size); use on rare paths (artifact import), not hot opens. */
+bool cbm_store_check_integrity_deep(cbm_store_t *s);
 
 /* Open database for a named project in the default cache dir. */
 cbm_store_t *cbm_store_open(const char *project);
@@ -314,6 +326,22 @@ int cbm_store_find_node_ids_by_qns(cbm_store_t *s, const char *project, const ch
 /* Count nodes in project. Returns count or CBM_STORE_ERR. */
 int cbm_store_count_nodes(cbm_store_t *s, const char *project);
 
+int cbm_store_count_nodes_scoped(cbm_store_t *s, const char *project, const char *path);
+
+int cbm_store_count_edges_scoped(cbm_store_t *s, const char *project, const char *path);
+
+/* True when path is a non-empty scope after normalization (issue #604). */
+bool cbm_store_arch_path_scoped(const char *path);
+
+/* When scoped, writes normalized directory prefix into norm_out. Returns false if unscoped. */
+bool cbm_store_normalize_arch_path(const char *path, char *norm_out, size_t norm_sz);
+
+/* True when architecture aspect `name` belongs to the "overview" subset:
+ * every aspect EXCEPT the large per-file listing (file_tree). Shared by both
+ * aspect gates — want_aspect (store.c) and aspect_wanted (mcp.c) — so the
+ * two sites cannot drift. */
+bool cbm_store_arch_aspect_in_overview(const char *name);
+
 /* Delete all nodes for a project (cascade deletes edges). */
 int cbm_store_delete_nodes_by_project(cbm_store_t *s, const char *project);
 
@@ -369,9 +397,87 @@ int cbm_store_upsert_file_hash(cbm_store_t *s, const char *project, const char *
 int cbm_store_get_file_hashes(cbm_store_t *s, const char *project, cbm_file_hash_t **out,
                               int *count);
 
+/* Fetch one exact file-hash record. The returned strings are heap-owned and
+ * must be released with cbm_store_clear_file_hash(). */
+int cbm_store_get_file_hash(cbm_store_t *s, const char *project, const char *rel_path,
+                            cbm_file_hash_t *out);
+
+/* Free heap-owned fields in one exact file-hash record and zero it. */
+void cbm_store_clear_file_hash(cbm_file_hash_t *hash);
+
 int cbm_store_delete_file_hash(cbm_store_t *s, const char *project, const char *rel_path);
 
 int cbm_store_delete_file_hashes(cbm_store_t *s, const char *project);
+
+/* ── Index coverage (#963) ──────────────────────────────────────── */
+
+/* One best-effort coverage row: a file the indexer could not fully cover.
+ * kind "parse_partial" = indexed but the parse tree had ERROR/MISSING regions
+ * (detail = 1-based line ranges "12-40,88-90"); skip kinds "read"/"extract"/
+ * "oversized" = not indexed at all (detail = reason). Stored in the separate
+ * index_coverage table — coverage is metadata ABOUT the graph, never mixed
+ * into the graph itself. */
+typedef struct {
+    const char *rel_path;
+    const char *kind;
+    const char *detail;
+} cbm_coverage_row_t;
+
+/* Metadata describing how completely one index run recorded the best-effort
+ * coverage signal. `recording_status` is "complete", "truncated", or
+ * "unavailable"; it is deliberately separate from hash_records_complete.
+ * Strings returned by cbm_store_coverage_meta_get are heap-owned. */
+typedef struct {
+    const char *project;
+    const char *generation;
+    const char *index_mode;
+    const char *recorded_at;
+    const char *recording_status;
+    int ignored_files_stored;
+    int ignored_files_total;
+    int coverage_version;
+    bool hash_records_complete;
+} cbm_coverage_meta_t;
+
+/* Replace the project's coverage rows in one transaction, then prune rows for
+ * files absent from file_hashes (deleted from the repo). Call AFTER hashes
+ * were persisted for the run. */
+int cbm_store_coverage_replace(cbm_store_t *s, const char *project, const cbm_coverage_row_t *rows,
+                               int count);
+
+/* Replace coverage rows and their run metadata atomically. Passing NULL meta
+ * clears any older metadata so it cannot be mistaken for the new row set. */
+int cbm_store_coverage_replace_ex(cbm_store_t *s, const char *project,
+                                  const cbm_coverage_row_t *rows, int count,
+                                  const cbm_coverage_meta_t *meta);
+
+/* Fetch all coverage rows (ordered by rel_path). Caller frees via
+ * cbm_store_free_coverage. */
+int cbm_store_coverage_get(cbm_store_t *s, const char *project, cbm_coverage_row_t **out,
+                           int *count);
+
+/* Fetch coverage rows for one path. Exact rows are returned together with any
+ * not_indexed_dir ancestor that covers the path. */
+int cbm_store_coverage_get_path(cbm_store_t *s, const char *project, const char *rel_path,
+                                cbm_coverage_row_t **out, int *count);
+
+/* Fetch coverage rows at/below a directory scope, plus a not_indexed_dir
+ * ancestor that covers the scope. Prefix matching is segment-boundary safe. */
+int cbm_store_coverage_get_scope(cbm_store_t *s, const char *project, const char *scope,
+                                 cbm_coverage_row_t **out, int *count);
+
+/* Fetch/free the metadata paired with the current coverage row set. */
+int cbm_store_coverage_meta_get(cbm_store_t *s, const char *project, cbm_coverage_meta_t *out);
+void cbm_store_coverage_meta_clear(cbm_coverage_meta_t *meta);
+
+/* Name of the derived miss-graph shadow project ("<project>::missed").
+ * cbm_store_coverage_replace materializes the coverage rows as a file-
+ * structure graph (Project → Folder → File{kind, detail}) under this project
+ * name — queryable via the normal cypher path without touching the real
+ * project's graph. */
+void cbm_store_coverage_shadow_project(char *dst, size_t dstsz, const char *project);
+
+void cbm_store_free_coverage(cbm_coverage_row_t *rows, int count);
 
 /* ── Search ─────────────────────────────────────────────────────── */
 
@@ -429,6 +535,9 @@ int cbm_store_get_schema(cbm_store_t *s, const char *project, cbm_schema_info_t 
  * discovery (json_each scans over every row) — for callers that only need
  * label/type counts, e.g. get_architecture. */
 int cbm_store_get_schema_counts(cbm_store_t *s, const char *project, cbm_schema_info_t *out);
+
+int cbm_store_get_schema_counts_scoped(cbm_store_t *s, const char *project, const char *path,
+                                       cbm_schema_info_t *out);
 
 /* Free a schema info's allocated memory. */
 void cbm_store_schema_free(cbm_schema_info_t *out);
@@ -528,8 +637,9 @@ typedef struct {
     int file_tree_count;
 } cbm_architecture_info_t;
 
-int cbm_store_get_architecture(cbm_store_t *s, const char *project, const char **aspects,
-                               int aspect_count, cbm_architecture_info_t *out);
+int cbm_store_get_architecture(cbm_store_t *s, const char *project, const char *path,
+                               const char **aspects, int aspect_count,
+                               cbm_architecture_info_t *out);
 void cbm_store_architecture_free(cbm_architecture_info_t *out);
 
 /* ── ADR (Architecture Decision Record) ────────────────────────── */

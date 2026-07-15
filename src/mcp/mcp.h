@@ -54,8 +54,16 @@ char *cbm_jsonrpc_format_error(int64_t id, int code, const char *message);
 /* Format an MCP tool result with text content. Returns heap-allocated JSON. */
 char *cbm_mcp_text_result(const char *text, bool is_error);
 
+/* Return true when notifications/cancelled params target the active request. */
+bool cbm_mcp_cancel_request_matches(const char *params_json, int64_t active_id,
+                                    const char *active_id_str);
+
 /* Format the tools/list response. Returns heap-allocated JSON. */
 char *cbm_mcp_tools_list(void);
+
+/* Return a tool's JSON input_schema string by name (static; do not free), or
+ * NULL if the tool is unknown. Backs the CLI flag parser + per-tool --help. */
+const char *cbm_mcp_tool_input_schema(const char *tool_name);
 
 /* Format the initialize response. params_json is the raw initialize params
  * (used for protocol version negotiation). Returns heap-allocated JSON. */
@@ -83,8 +91,28 @@ char *cbm_mcp_get_arguments(const char *params_json);
 
 typedef struct cbm_mcp_server cbm_mcp_server_t;
 
+typedef enum {
+    CBM_MCP_TOOL_PROFILE_ALL = 0,
+    /* Agent-facing restricted surfaces: only explicitly allowlisted inspection
+     * tools are advertised or callable. Internal cache maintenance may still
+     * write, so these are intentionally not named strictly read-only modes. */
+    CBM_MCP_TOOL_PROFILE_ANALYSIS = 1,
+    CBM_MCP_TOOL_PROFILE_SCOUT = 2,
+} cbm_mcp_tool_profile_t;
+
+/* Parse the process-level tool-profile flag. Explicit malformed or unknown
+ * values fail closed with -1; absence selects the full default surface. */
+int cbm_mcp_parse_tool_profile_args(int argc, const char *const argv[const],
+                                    cbm_mcp_tool_profile_t *profile_out);
+
+/* Restricted servers must not start a second unrestricted HTTP/RPC surface. */
+bool cbm_mcp_tool_profile_allows_http(cbm_mcp_tool_profile_t profile);
+
 /* Create an MCP server. store_path is the SQLite database directory. */
 cbm_mcp_server_t *cbm_mcp_server_new(const char *store_path);
+
+/* Select the tool surface exposed by tools/list and enforced by dispatch. */
+void cbm_mcp_server_set_tool_profile(cbm_mcp_server_t *srv, cbm_mcp_tool_profile_t profile);
 
 /* Free an MCP server. */
 void cbm_mcp_server_free(cbm_mcp_server_t *srv);
@@ -107,6 +135,18 @@ char *cbm_mcp_server_handle(cbm_mcp_server_t *srv, const char *line);
 
 /* Handle a tools/call request. Returns MCP tool result JSON. */
 char *cbm_mcp_handle_tool(cbm_mcp_server_t *srv, const char *tool_name, const char *args_json);
+
+/* ── Supervised background index (RSS isolation, #832) ────────── */
+
+/* Run a full index of root_path in a supervised worker SUBPROCESS (the same
+ * crash/hang-isolating runner used by handle_index_repository), so the child
+ * returns 100% of its RSS to the OS on exit instead of ratcheting the long-lived
+ * parent. Builds {"repo_path": root_path} internally. Returns the worker's
+ * response string (caller frees) on success, or NULL to signal the caller must
+ * degrade to the in-process path (kill switch set, spawn failure, or the process
+ * is not a supervisor host). This is the shared entry the watcher re-index
+ * (main.c) and the session auto-index (mcp.c) route through. */
+char *cbm_mcp_index_run_supervised_path(const char *root_path);
 
 /* ── Idle store eviction ──────────────────────────────────────── */
 
