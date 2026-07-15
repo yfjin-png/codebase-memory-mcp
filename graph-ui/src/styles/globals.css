@@ -1,6 +1,9 @@
 @import "tailwindcss";
 
-@theme inline {
+/* Tokens reference CSS variables (non-inline) so a [data-theme] override can
+ * repaint the whole UI at runtime. Values below are the default dark scheme;
+ * the light scheme overrides them in the :root[data-theme="light"] block. */
+@theme {
   --color-background: #0a161a;
   --color-foreground: #e0eded;
   --color-card: #0e2028;
@@ -22,9 +25,43 @@
   --color-ring: #1DA27E;
   --radius: 0.75rem;
   --color-sidebar: #0c1a20;
+  --color-panel: #0b1920;      /* header / sidebar chrome */
+  --color-graph-bg: #06090f;   /* 3D graph canvas */
   --font-sans: "Inter", system-ui, -apple-system, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
 }
+
+/* ── Light scheme ─────────────────────────────────────────────────────────
+ * Higher specificity than :root wins over the @theme defaults. Borders use an
+ * opaque dark teal so the existing `border-border/30` opacity modifiers still
+ * render a visible edge on white surfaces. */
+:root[data-theme="light"] {
+  --color-background: #f4f8f8;
+  --color-foreground: #0d1f26;
+  --color-card: #ffffff;
+  --color-card-foreground: #0d1f26;
+  --color-popover: #ffffff;
+  --color-popover-foreground: #0d1f26;
+  --color-primary: #0f8f6c;
+  --color-primary-foreground: #ffffff;
+  --color-secondary: #e7efef;
+  --color-secondary-foreground: #14484a;
+  --color-muted: #eef3f3;
+  --color-muted-foreground: #4f7373;
+  --color-accent: #12787b;
+  --color-accent-foreground: #ffffff;
+  --color-destructive: #c53838;
+  --color-destructive-foreground: #ffffff;
+  --color-border: #123640;
+  --color-input: #0d1f2612;
+  --color-ring: #0f8f6c;
+  --color-sidebar: #eef3f3;
+  --color-panel: #e9f0f0;
+  --color-graph-bg: #eef3f3;
+}
+
+:root { color-scheme: dark; }
+:root[data-theme="light"] { color-scheme: light; }
 
 html, body, #root {
   margin: 0;

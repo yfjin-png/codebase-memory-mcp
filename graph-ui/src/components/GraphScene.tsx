@@ -8,7 +8,29 @@ import { NodeCloud } from "./NodeCloud";
 import { EdgeLines } from "./EdgeLines";
 import { NodeLabels } from "./NodeLabels";
 import { NodeTooltip } from "./NodeTooltip";
+import { THEME_CHANGE_EVENT } from "../lib/theme";
 import type { GraphData, GraphNode, LinkedProject } from "../lib/types";
+
+/* Canvas background follows the active color scheme (see --color-graph-bg). */
+const GRAPH_BG_FALLBACK = "#06090f";
+
+function readGraphBg(): string {
+  if (typeof window === "undefined") return GRAPH_BG_FALLBACK;
+  const v = getComputedStyle(document.documentElement)
+    .getPropertyValue("--color-graph-bg")
+    .trim();
+  return v || GRAPH_BG_FALLBACK;
+}
+
+function useGraphBackground(): string {
+  const [bg, setBg] = useState(readGraphBg);
+  useEffect(() => {
+    const update = () => setBg(readGraphBg());
+    window.addEventListener(THEME_CHANGE_EVENT, update);
+    return () => window.removeEventListener(THEME_CHANGE_EVENT, update);
+  }, []);
+  return bg;
+}
 
 /* ── Camera fly-to animation ────────────────────────────── */
 
@@ -103,15 +125,16 @@ export function GraphScene({
 }: GraphSceneProps) {
   const [hovered, setHovered] = useState<GraphNode | null>(null);
   const controlsRef = useRef<OrbitControlsImpl | null>(null);
+  const graphBg = useGraphBackground();
 
   return (
     <Canvas
       camera={{ position: [0, 0, 800], fov: 50, near: 0.1, far: 100000 }}
-      style={{ background: "#06090f" }}
+      style={{ background: graphBg }}
       dpr={[1, 2]}
       gl={{ antialias: true, alpha: false }}
     >
-      <color attach="background" args={["#06090f"]} />
+      <color attach="background" args={[graphBg]} />
       <ambientLight intensity={0.5} />
       <pointLight position={[500, 500, 500]} intensity={0.6} />
       <pointLight

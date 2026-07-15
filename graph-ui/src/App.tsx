@@ -1,7 +1,8 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { GraphTab } from "./components/GraphTab";
 import { StatsTab } from "./components/StatsTab";
 import { ControlTab } from "./components/ControlTab";
+import { projectFromUrl, syncProjectUrl } from "./lib/graphUrl";
 import type { TabId } from "./lib/types";
 
 const TABS: { id: TabId; label: string }[] = [
@@ -11,13 +12,23 @@ const TABS: { id: TabId; label: string }[] = [
 ];
 
 export function App() {
-  const [activeTab, setActiveTab] = useState<TabId>("stats");
-  const [selectedProject, setSelectedProject] = useState<string | null>(null);
+  /* ?project=<name> makes graph views directly linkable */
+  const [activeTab, setActiveTab] = useState<TabId>(() =>
+    projectFromUrl() ? "graph" : "stats",
+  );
+  const [selectedProject, setSelectedProject] = useState<string | null>(
+    projectFromUrl,
+  );
+
+  /* URL carries the project only while the graph view is shown */
+  useEffect(() => {
+    syncProjectUrl(activeTab === "graph" ? selectedProject : null);
+  }, [selectedProject, activeTab]);
 
   return (
     <div className="h-screen flex flex-col bg-background text-foreground">
       {/* Header */}
-      <header className="flex items-center justify-between px-5 h-12 border-b border-border bg-[#0b1920]/80 backdrop-blur-md shrink-0">
+      <header className="flex items-center justify-between px-5 h-12 border-b border-border bg-panel/80 backdrop-blur-md shrink-0">
         <div className="flex items-center gap-6">
           <div className="flex items-center gap-2.5">
             <div className="w-[7px] h-[7px] rounded-full bg-primary" />
