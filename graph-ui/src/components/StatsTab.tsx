@@ -3,6 +3,7 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import { useProjects } from "../hooks/useProjects";
 import { colorForLabel } from "../lib/colors";
 import { useUiMessages } from "../lib/i18n";
+import { graphUrlFor } from "../lib/graphUrl";
 
 interface StatsTabProps {
   onSelectProject: (project: string) => void;
@@ -63,6 +64,52 @@ function HealthDot({ name }: { name: string }) {
   );
 }
 
+/* ── Copy graph link button ─────────────────────────────── */
+
+function CopyLinkButton({ project }: { project: string }) {
+  const [copied, setCopied] = useState(false);
+  const resetTimer = useRef<number | undefined>(undefined);
+
+  useEffect(() => () => window.clearTimeout(resetTimer.current), []);
+
+  const copy = async () => {
+    const link = graphUrlFor(project);
+    let ok = false;
+    try {
+      await navigator.clipboard.writeText(link);
+      ok = true;
+    } catch {
+      /* clipboard API needs a secure context; fall back to execCommand */
+      const ta = document.createElement("textarea");
+      ta.value = link;
+      ta.style.position = "fixed";
+      ta.style.opacity = "0";
+      document.body.appendChild(ta);
+      ta.select();
+      try { ok = document.execCommand("copy"); } catch { /* ignore */ }
+      document.body.removeChild(ta);
+    }
+    if (!ok) return;
+    setCopied(true);
+    window.clearTimeout(resetTimer.current);
+    resetTimer.current = window.setTimeout(() => setCopied(false), 1500);
+  };
+
+  return (
+    <button
+      onClick={copy}
+      title={copied ? "Copied!" : "Copy graph URL"}
+      className={`px-2 py-1.5 rounded-lg text-[12px] font-medium transition-all ${
+        copied
+          ? "bg-primary/15 text-primary"
+          : "bg-white/[0.04] hover:bg-white/[0.07] text-foreground/40 hover:text-foreground/70"
+      }`}
+    >
+      {copied ? "✓" : "🔗"}
+    </button>
+  );
+}
+
 /* ── ADR button + modal ─────────────────────────────────── */
 
 function AdrButton({ project }: { project: string }) {
@@ -85,13 +132,13 @@ function AdrButton({ project }: { project: string }) {
 
   useEffect(() => { fetchAdr(); }, [fetchAdr]);
 
-  const save = async () => {
+  const save = async (nextContent = content) => {
     setSaving(true);
     try {
       await fetch("/api/adr", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ project, content }),
+        body: JSON.stringify({ project, content: nextContent }),
       });
       await fetchAdr();
       setOpen(false);
@@ -138,7 +185,7 @@ function AdrButton({ project }: { project: string }) {
               {hasAdr && (
                 <button
                   onClick={async () => {
-                    setContent(""); await save();
+                    setContent(""); await save("");
                   }}
                   className="px-3 py-2 rounded-lg text-[12px] text-destructive/60 hover:text-destructive hover:bg-destructive/10 font-medium transition-all"
                 >
@@ -146,7 +193,7 @@ function AdrButton({ project }: { project: string }) {
                 </button>
               )}
               <button onClick={() => setOpen(false)} className="px-4 py-2 rounded-lg text-[12px] text-foreground/40 hover:bg-white/[0.04] font-medium transition-all">{t.common.cancel}</button>
-              <button onClick={save} disabled={saving} className="px-4 py-2 rounded-lg bg-primary/20 hover:bg-primary/30 text-primary text-[12px] font-medium transition-all disabled:opacity-30">
+              <button onClick={() => save()} disabled={saving} className="px-4 py-2 rounded-lg bg-primary/20 hover:bg-primary/30 text-primary text-[12px] font-medium transition-all disabled:opacity-30">
                 {saving ? t.common.saving : t.common.save}
               </button>
             </div>
@@ -571,6 +618,7 @@ export function StatsTab({ onSelectProject }: StatsTabProps) {
                   <div className="flex items-center gap-1.5 shrink-0">
                     <AdrButton project={p.project.name} />
                     <button onClick={() => onSelectProject(p.project.name)} className="px-3 py-1.5 rounded-lg bg-primary/15 hover:bg-primary/25 text-primary text-[12px] font-medium transition-all">{t.projects.viewGraph}</button>
+                    <CopyLinkButton project={p.project.name} />
                     <button onClick={() => deleteProject(p.project.name)} className="px-2 py-1.5 rounded-lg hover:bg-destructive/10 text-foreground/20 hover:text-destructive text-[12px] transition-all" title={t.projects.deleteTitle}>✕</button>
                   </div>
                 </div>

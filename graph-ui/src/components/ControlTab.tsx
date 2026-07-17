@@ -1,7 +1,51 @@
 import { useState, useEffect, useCallback } from "react";
 import { ScrollArea } from "@/components/ui/scroll-area";
+import { getStoredTheme, setStoredTheme, type ThemeMode } from "../lib/theme";
 import type { ProcessInfo } from "../lib/types";
 import { useUiMessages } from "../lib/i18n";
+
+/* ── Appearance (theme) selector ────────────────────────── */
+
+const THEME_OPTIONS: { mode: ThemeMode; label: string; hint: string }[] = [
+  { mode: "dark", label: "Dark", hint: "Default dark theme" },
+  { mode: "light", label: "Light", hint: "White theme" },
+  { mode: "system", label: "System", hint: "Follow OS setting" },
+];
+
+function ThemeSelector() {
+  const [mode, setMode] = useState<ThemeMode>(getStoredTheme);
+
+  const select = useCallback((next: ThemeMode) => {
+    setMode(next);
+    setStoredTheme(next);
+  }, []);
+
+  return (
+    <div className="mb-8">
+      <h3 className="text-[13px] font-medium text-foreground/50 mb-4">Appearance</h3>
+      <div className="rounded-xl border border-border/30 bg-white/[0.02] p-4">
+        <p className="text-[10px] text-foreground/25 uppercase tracking-widest mb-3">Theme</p>
+        <div className="inline-flex gap-1 p-1 rounded-xl border border-border/30 bg-black/10">
+          {THEME_OPTIONS.map((opt) => (
+            <button
+              key={opt.mode}
+              onClick={() => select(opt.mode)}
+              title={opt.hint}
+              aria-pressed={mode === opt.mode}
+              className={`px-4 py-1.5 rounded-lg text-[12px] font-medium transition-all ${
+                mode === opt.mode
+                  ? "bg-primary/15 text-primary"
+                  : "text-foreground/40 hover:text-foreground/70 hover:bg-white/[0.04]"
+              }`}
+            >
+              {opt.label}
+            </button>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}
 
 /* ── Gauge component ────────────────────────────────────── */
 
@@ -101,7 +145,7 @@ function LogViewer() {
   }, []);
 
   return (
-    <div className="rounded-xl border border-border/30 bg-black/30 overflow-hidden">
+    <div className="rounded-xl border border-border/30 bg-secondary/60 overflow-hidden">
       <div className="px-4 py-2 border-b border-border/20">
         <span className="text-[11px] font-medium text-foreground/40">{t.control.processLogs}</span>
         <span className="text-[10px] text-foreground/15 ml-2">{lines.length} lines</span>
@@ -179,6 +223,9 @@ export function ControlTab() {
     <ScrollArea className="h-full">
       <div className="p-8 max-w-4xl mx-auto">
         <h2 className="text-[15px] font-semibold text-foreground/80 mb-6">{t.control.panel}</h2>
+
+        {/* Appearance / theme */}
+        <ThemeSelector />
 
         {/* Aggregate gauges */}
         <div className="flex gap-4 mb-8">
